@@ -1217,7 +1217,8 @@ def warmup_shapes(max_batch=MAX_BATCH, max_batch_tokens=MAX_BATCH_TOKENS):
     return shapes
 
 
-def warm(tokenizer, forward, backbone, template_revision="qwen3.5@1", shapes=None):
+def warm(tokenizer, forward, backbone, template_revision="qwen3.5@1", shapes=None,
+         max_batch=MAX_BATCH, max_batch_tokens=MAX_BATCH_TOKENS):
     """Forward passes over every shape class traffic can bring (compiled kernels are cached on
     disk, so this is slow only on a fresh host), and a finite feature for a real prompt."""
     import torch
@@ -1225,7 +1226,13 @@ def warm(tokenizer, forward, backbone, template_revision="qwen3.5@1", shapes=Non
     cfg = {"template_revision": template_revision, "thinking": "auto", "max_seq_len": 512}
     ids = prompt_ids(tokenizer, cfg, WARMUP)
     started = time.monotonic()
-    for count, width in shapes or warmup_shapes():
+    shapes = shapes or warmup_shapes(max_batch, max_batch_tokens)
+    if hasattr(forward, "graph_count"):  # a graph is per exact shape: capture every class before serving
+        import fast_forward
+
+        shapes = fast_forward.graph_classes(shapes, max_batch, max_batch_tokens, PAD_MULTIPLE, LONG_WIDTH,
+                                            FILL_ROWS_TOKENS)
+    for count, width in shapes:
         forward([(ids * (width // len(ids) + 1))[:width]] * count, width)
     features = forward([ids], padded_width(len(ids)))[0]
     if tuple(features.shape) != (backbone.hidden_size,) or not bool(torch.isfinite(features).all()):
@@ -1275,13 +1282,7 @@ def main():
         bundle_dir = args.bundle_dir or Path(os.environ.get("GRADIATED_RUNTIME_DIR", ".")) / "lora" / "router-1"
         fetch = bundle_fetcher(os.environ["GRADIATED_API_BASE_URL"], bundle_dir, hosts, adapter_format="router_bundle",
                                payload=HEAD_FILES, max_bytes=MAX_BUNDLE_BYTES, deadline_seconds=BUNDLE_FETCH_SECONDS)
-    shapes = warmup_shapes(args.max_batch, args.max_batch_tokens)
-    if hasattr(forward, "graph_count"):  # a graph is per exact shape: capture every class before serving
-        import fast_forward
-
-        shapes = fast_forward.graph_classes(shapes, args.max_batch, args.max_batch_tokens, PAD_MULTIPLE, LONG_WIDTH,
-                                            FILL_ROWS_TOKENS)
-    warm(tokenizer, forward, backbone, shapes=shapes)
+    warm(tokenizer, forward, backbone, max_batch=args.max_batch, max_batch_tokens=args.max_batch_tokens)
     heads = router_heads(fetch, backbone, args.device)
     engine = Engine(tokenizer, forward, heads, max_batch=args.max_batch,
                     max_batch_tokens=args.max_batch_tokens, max_queued=args.max_queued,
