@@ -555,7 +555,7 @@ class Batcher:
             self._expire()
             batch, width = [], 0
             while len(batch) < self.max_batch and self.queues:
-                for _, tenant in sorted((served, tenant) for tenant, served in self.served.items()):
+                for *_, tenant in sorted((served, self.queues[tenant][0].enqueued, tenant) for tenant, served in self.served.items()):
                     grown = max(width, padded_width(len(self.queues[tenant][0].ids)))
                     if not batch or grown * (len(batch) + 1) <= self.max_batch_tokens:
                         break

@@ -681,8 +681,8 @@ class BatcherTests(unittest.TestCase):
         b.take()
         b.submit("b", [1] * 10)
         b.submit("b", [1] * 10)
-        b.submit("a", [1] * 10)  # "a" rejoins at "b"'s count, not at zero.
-        self.assertEqual([job_lengths(b.take())[0][0] for _ in range(3)], ["a", "b", "b"])
+        b.submit("a", [1] * 10)  # "a" rejoins at "b"'s count, not at zero; "b" has waited longer.
+        self.assertEqual([job_lengths(b.take())[0][0] for _ in range(3)], ["b", "a", "b"])
 
     def test_queues_are_bounded_overall_and_per_tenant(self):
         b = self.batcher(max_queued=3, max_queued_per_tenant=2)
@@ -1200,6 +1200,20 @@ class HttpTests(unittest.TestCase):
         app.slots.release()
         self.assertEqual(self.call(app, probe, path="/internal/adapters/probe", headers=auth)[0], 200)
         self.assertEqual(app.active, 0)
+
+
+class TieBreakTests(unittest.TestCase):
+    def test_workspaces_with_one_request_each_all_get_served(self):
+        batcher = service.Batcher(forward=None)  # take() only; nothing runs on a GPU
+        prompt = [0] * 1200  # six of these fit in one batch
+        answered = collections.Counter()
+        for n in range(16):
+            batcher.submit(f"ws-{n:02d}", prompt)
+        for _ in range(100):  # 100 batches
+            for job in batcher.take():
+                answered[job.tenant] += 1
+                batcher.submit(job.tenant, prompt)  # its next request arrives at once
+        self.assertEqual(len(answered), 16)
 
 
 if __name__ == "__main__":
