@@ -251,15 +251,24 @@ some of the four changes:
 - **graphs:** one CUDA graph per batch shape up to 8,192 padded tokens, captured
   during warmup, so Python launches one graph instead of every kernel.
 
-One 1,000-token prompt, median across fresh Modal machines:
+Measured with `bench/forward_bench.py` on Modal, in this bundle as the Dockerfile builds it, with
+the entrypoint's settings and the rollout allocation (8 CPUs, 48 GiB). Median across fresh
+machines; "stock" is `ROUTER_FAST_FORWARD=off` and main, three runs per machine:
 
-| GPU            | Stock    | Fast    | Speedup |
-| -------------- | -------- | ------- | ------- |
-| H100 (5 hosts) | 14.6 ms  | 5.12 ms | 2.9x    |
-| B300 (3 hosts) | 18.2 ms  | 3.82 ms | 4.75x   |
+| Prompts x tokens | B300 (3 hosts)          | H100 (2 hosts)          |
+| ---------------- | ----------------------- | ----------------------- |
+| 1 x 128          | 13.1 -> 2.1 ms (6.1x)   | 13.4 -> 2.4 ms (5.6x)   |
+| 1 x 1024         | 13.1 -> 3.8 ms (3.5x)   | 13.2 -> 5.0 ms (2.6x)   |
+| 8 x 1024         | 28.1 -> 18.5 ms (1.5x)  | 48.5 -> 33.4 ms (1.5x)  |
+| 16 x 4096        | 216 -> 148 ms (1.5x)    | 371 -> 260 ms (1.4x)    |
 
-Features move by at most 1.4e-4 relative L2 against the trainer's H100
-reference, and `test_gpu_parity.py` passes. These numbers come from this code
-run through the harness in [router-bench](https://github.com/wthrajat/router-bench),
-which has every run and the method. Write-up:
-[making gradiated's router 4.75x faster](https://www.wthrajat.com/blogs/router-1/).
+- `test_gpu_parity.py` passes 4/4 on H100. On B300 its three feature checks pass; its batched
+  check can hit the 2 s queue limit there, for the stock forward too.
+- `bench/shape_check.py` finds no slow pass after warm(); warm() takes 23-28 s longer, because it
+  captures a graph for every batch shape.
+- Under load (http_bench's client, 1.2k-token prompts), peak requests/s go from about 120 to about
+  200 on B300 and from about 107 to about 167 on H100, and p99 at 16 in flight stays under 300 ms.
+
+Every run, the method and the harness are in
+[router-bench](https://github.com/wthrajat/router-bench). Write-up:
+[making gradiated's router faster](https://www.wthrajat.com/blogs/router-1/).
