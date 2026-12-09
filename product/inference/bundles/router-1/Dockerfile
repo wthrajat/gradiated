@@ -12,7 +12,7 @@ RUN uv pip install --python /bundle/python/bin/python3 --break-system-packages \
 
 FROM dependencies AS package
 COPY bundles/package.sh /package.sh
-COPY runtimes/router/service.py runtimes/router/vendor.py runtimes/router/source.json /bundle/
+COPY runtimes/router/service.py runtimes/router/fast_forward.py runtimes/router/gdn_conv.py runtimes/router/vendor.py runtimes/router/source.json /bundle/
 COPY runtimes/router/vendor /bundle/vendor
 COPY bundles/router-1/verify-build.py bundles/router-1/backbone.json /bundle/
 COPY runtimes/kev/adapter.py /bundle/kev_http.py

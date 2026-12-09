@@ -233,3 +233,33 @@ Feature parity and the benchmark need a GPU; see `test_gpu_parity.py`.
   (p99 1.1 s, 40 samples). The flood is refused (`429`) beyond its 48 places.
 
 `bench/` regenerates these numbers (2026-12-03, Nebius `gpu-h100-sxm`).
+
+## Faster forward
+
+`fast_forward.py` makes the backbone forward faster without changing its
+features. It's on by default on a CUDA device. `ROUTER_FAST_FORWARD=off` keeps
+the stock forward, and a comma list such as `nomask,lastlayer` turns on only
+some of the four changes:
+
+- **nomask:** no padding mask, so attention takes its flash path. Padding comes
+  after the last real token and every layer is causal, so real tokens never see it.
+- **lastlayer:** the last layer runs its query, attention and MLP for the last
+  token only, the one position the feature reads.
+- **fusedconv:** the Gated DeltaNet short convolution runs as one CUDA kernel
+  (`gdn_conv.py`) with PyTorch's exact arithmetic, instead of a chain of copies
+  and a generic kernel.
+- **graphs:** one CUDA graph per batch shape up to 8,192 padded tokens, captured
+  during warmup, so Python launches one graph instead of every kernel.
+
+One 1,000-token prompt, median across fresh Modal machines:
+
+| GPU            | Stock    | Fast    | Speedup |
+| -------------- | -------- | ------- | ------- |
+| H100 (5 hosts) | 14.6 ms  | 5.12 ms | 2.9x    |
+| B300 (3 hosts) | 18.2 ms  | 3.82 ms | 4.75x   |
+
+Features move by at most 1.4e-4 relative L2 against the trainer's H100
+reference, and `test_gpu_parity.py` passes. These numbers come from this code
+run through the harness in [router-bench](https://github.com/wthrajat/router-bench),
+which has every run and the method. Write-up:
+[making gradiated's router 4.75x faster](https://www.wthrajat.com/blogs/router-1/).

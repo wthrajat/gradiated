@@ -1165,6 +1165,11 @@ def load_backbone(repository, revision, layer, device, dtype_name, cache, requir
         # Float32 on the device, as RouterTask.pooled hands features to the head.
         return states[torch.arange(len(sequences), device=device), last].float()
 
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import fast_forward  # beside this file: the four changes, and ROUTER_FAST_FORWARD to pick them
+
+    forward = fast_forward.build(lm, pad_id, device) or forward
     forward.sync = (lambda: torch.cuda.synchronize(device)) if str(device).startswith("cuda") else (lambda: None)
     return BackboneSpec(repository, revision, hidden, layer), tokenizer, forward
 
@@ -1270,7 +1275,13 @@ def main():
         bundle_dir = args.bundle_dir or Path(os.environ.get("GRADIATED_RUNTIME_DIR", ".")) / "lora" / "router-1"
         fetch = bundle_fetcher(os.environ["GRADIATED_API_BASE_URL"], bundle_dir, hosts, adapter_format="router_bundle",
                                payload=HEAD_FILES, max_bytes=MAX_BUNDLE_BYTES, deadline_seconds=BUNDLE_FETCH_SECONDS)
-    warm(tokenizer, forward, backbone, shapes=warmup_shapes(args.max_batch, args.max_batch_tokens))
+    shapes = warmup_shapes(args.max_batch, args.max_batch_tokens)
+    if hasattr(forward, "graph_count"):  # a graph is per exact shape: capture every class before serving
+        import fast_forward
+
+        shapes = fast_forward.graph_classes(shapes, args.max_batch, args.max_batch_tokens, PAD_MULTIPLE, LONG_WIDTH,
+                                            FILL_ROWS_TOKENS)
+    warm(tokenizer, forward, backbone, shapes=shapes)
     heads = router_heads(fetch, backbone, args.device)
     engine = Engine(tokenizer, forward, heads, max_batch=args.max_batch,
                     max_batch_tokens=args.max_batch_tokens, max_queued=args.max_queued,
